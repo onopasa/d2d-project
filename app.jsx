@@ -390,7 +390,7 @@ function EarthOrbitViz({ elevationDeg, slantRangeKm }) {
 }
 
 function SymbolTimeline({ result }) {
-  const { timeline, P, isAnchor, nearestAnchor, elevationDeg } = result;
+  const { timeline, P } = result;
   const w = 100 / P;
   const colorFor = (status) => ({
     D: 'var(--dl)', U: 'var(--ul)', G: 'var(--gap)',
@@ -399,12 +399,6 @@ function SymbolTimeline({ result }) {
 
   return (
     <div>
-      {!isAnchor && (
-        <div className="mb-2 px-2.5 py-1.5 rounded-md text-11 font-mono" style={{background:'rgba(251,191,36,0.1)', border:'1px solid var(--border-soft)', color:'var(--amber)'}}>
-          Illustrative pattern — showing the nearest reference angle ({nearestAnchor}°), not {elevationDeg}° itself.
-          The percentages and counts above are the exact interpolated values for {elevationDeg}°.
-        </div>
-      )}
       <div className="w-full h-10 rounded-md overflow-hidden flex" style={{border:'1px solid var(--border)'}}>
         {timeline.map((s, i) => (
           <div key={i} title={`symbol ${i}: ${s.status}`}
