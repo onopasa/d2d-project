@@ -209,7 +209,10 @@ function interpolateMetric(frameId, elevationDeg, key) {
                                      for each of blanked/unusable/total/
                                      interfered, linearly interpolated
                                      between the two bracketing anchors'
-                                     workbook counts
+                                     workbook counts, then Math.ceil()'d to
+                                     a whole symbol (never Math.round: a
+                                     partially-affected symbol still counts
+                                     as fully affected, worst-case)
 
    AT the four calibration anchors (30°, 40°, 50°, 90°) this function returns
    the verified workbook values directly (VERIFIED_TIMELINES / REFERENCE_TABLE)
@@ -251,11 +254,15 @@ function simulateFrame(frameId, elevationDegRaw) {
     timeline = VERIFIED_TIMELINES[frameId][elevationDeg].map((status, i) => ({ i, status }));
   } else {
     // Between anchors: linear interpolation of each metric against the
-    // workbook's own bracketing values (see interpolateMetric above).
-    blankedCount = interpolateMetric(frameId, elevationDeg, 'blanked');
-    unusableCount = interpolateMetric(frameId, elevationDeg, 'unusable');
-    totalCount = interpolateMetric(frameId, elevationDeg, 'total');
-    interferedCount = interpolateMetric(frameId, elevationDeg, 'interfered');
+    // workbook's own bracketing values (see interpolateMetric above), then
+    // ceil'd to a whole symbol count. A symbol can't be "partially" lost —
+    // if any fraction of it is implicated, the whole symbol counts as
+    // affected (worst-case, conservative convention), so we always round
+    // up, never to nearest.
+    blankedCount = Math.ceil(interpolateMetric(frameId, elevationDeg, 'blanked'));
+    unusableCount = Math.ceil(interpolateMetric(frameId, elevationDeg, 'unusable'));
+    totalCount = Math.ceil(interpolateMetric(frameId, elevationDeg, 'total'));
+    interferedCount = Math.ceil(interpolateMetric(frameId, elevationDeg, 'interfered'));
     // Timeline has no numeric interpolation: show the nearest anchor's
     // verified pattern as an illustrative stand-in (see UI badge).
     timeline = VERIFIED_TIMELINES[frameId][nearestAnchor].map((status, i) => ({ i, status }));
@@ -647,6 +654,11 @@ function App() {
 
           <div className="panel p-5">
             <h2 className="font-display font-semibold text-sm mb-4">Impact Summary</h2>
+            {elevation > 50 && elevation < 90 && (
+              <div className="mb-4 px-2.5 py-1.5 rounded-md text-11 font-mono" style={{background:'rgba(251,191,36,0.1)', border:'1px solid var(--border-soft)', color:'var(--amber)'}}>
+                Ενδιάμεση τιμή μεταξύ 50° και 90° (μεγάλο διάστημα χωρίς ενδιάμεσο σημείο αναφοράς — η γραμμική παρεμβολή εδώ είναι λιγότερο βέβαιη).
+              </div>
+            )}
             <ImpactBarChart result={result}/>
           </div>
         </div>
