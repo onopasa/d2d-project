@@ -654,11 +654,6 @@ function App() {
 
           <div className="panel p-5">
             <h2 className="font-display font-semibold text-sm mb-4">Impact Summary</h2>
-            {elevation > 50 && elevation < 90 && (
-              <div className="mb-4 px-2.5 py-1.5 rounded-md text-11 font-mono" style={{background:'rgba(251,191,36,0.1)', border:'1px solid var(--border-soft)', color:'var(--amber)'}}>
-                Ενδιάμεση τιμή μεταξύ 50° και 90° (μεγάλο διάστημα χωρίς ενδιάμεσο σημείο αναφοράς — η γραμμική παρεμβολή εδώ είναι λιγότερο βέβαιη).
-              </div>
-            )}
             <ImpactBarChart result={result}/>
           </div>
         </div>
