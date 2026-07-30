@@ -30,21 +30,16 @@ const { useState, useMemo, useRef, useEffect, useCallback } = React;
    is interpolation *of the reference data itself* (which you've asked for),
    not extrapolation from an independent geometric assumption.
 
-   HOW TA THEN DRIVES EVERYTHING ELSE (the full chain):
-     TA (ms)
-       -> symbol-grid shift:  shift = round(TA * symbols/ms) mod frame period
-       -> Blanked DL:         D symbols whose shift lands on the frame's own
-                               UL window (would interfere with the terrestrial
-                               BS's own uplink reception if not muted)
-       -> Unusable DL:        D symbols whose *2×TA*-shifted position lands on
-                               UL (the round-trip figure governs the ground
-                               terminal's own half-duplex Tx/Rx conflict)
-       -> Total DL Impact:    union of Blanked and Unusable (not a sum)
-       -> Interfered UL:      UL symbols whose TA-shifted source position was
-                               a D symbol (the terrestrial BS's own uplink
-                               reception hit by the satellite's downlink)
-   Every one of these is recomputed from TA on every elevation change; none
-   of it is a fixed lookup keyed by elevation.
+   HOW TA RELATES TO THE IMPACT METRICS
+   The workbook only ever defines Blanked DL / Unusable DL / Total DL Impact /
+   Interfered UL at the same four elevations as TA itself (30°/40°/50°/90°) —
+   there is no independent formula in the source that derives these from TA
+   at arbitrary elevations (see the REFERENCE_TABLE comment below for why an
+   exhaustive search ruled that out). So exactly at those four points, the
+   metrics are read directly from the workbook's own numbers; between them,
+   each metric is linearly interpolated against its own two neighboring
+   workbook values (see interpolateMetric below) — not derived from a
+   separate shift-based physical model.
 ============================================================================ */
 
 const SPEED_OF_LIGHT_KMS = 299792.458;
@@ -89,7 +84,6 @@ function impliedSlantRangeKm(taMs) {
 const SYMBOLS_PER_SLOT = 14;
 const SLOT_MS = 0.5;
 const SYMBOL_MS = SLOT_MS / SYMBOLS_PER_SLOT;
-const SYMBOLS_PER_MS = 1 / SYMBOL_MS;
 
 function expandSlot(kind, special) {
   if (kind === 'D') return Array(SYMBOLS_PER_SLOT).fill('D');
@@ -123,15 +117,13 @@ function buildFrame(frameId) {
    function of propagation delay reproduces the workbook's Blanked-DL /
    Interfered-UL pattern at all four reference elevations simultaneously.
 
-   Per your correction, this simulator must be fully dynamic in distance —
-   so Blanked DL, Unusable DL, Total DL Impact and Interfered UL are now ALL
-   computed live from the actual symbol-level shift model (see
-   simulateFrame below), continuously responsive to your Satellite Distance
-   input. The table below is kept only so the "workbook validation" panel
-   can show you, side by side, where the live model agrees with the
-   workbook's own published numbers (exactly, for Unusable DL at 3 of its 4
-   points) and where — because no such formula exists in the source — it is
-   a principled approximation rather than an exact reproduction.
+   Since no continuous shift formula reproduces all four reference points
+   simultaneously, this table (together with VERIFIED_TIMELINES below) IS
+   the model: Blanked DL, Unusable DL, Total DL Impact and Interfered UL are
+   read directly from it at the four calibration elevations, and linearly
+   interpolated between its neighboring values everywhere else (see
+   interpolateMetric / simulateFrame below). It is the single source of
+   truth for the live simulation, not just a validation-panel reference.
 ============================================================================ */
 
 const REFERENCE_TABLE = {
@@ -151,9 +143,10 @@ const REFERENCE_TABLE = {
 
 // Exact per-symbol classification at the four calibration anchors, verified
 // directly against the workbook's own hand-placed cell labels (see chat).
-// Used ONLY at elevations that land exactly on 30/40/50/90; every other
-// elevation in between uses the live shift-based formula driven by the
-// calibrated TA(elevation) above.
+// Used ONLY at elevations that land exactly on 30/40/50/90; at every other
+// elevation the aggregate metrics are interpolated (see interpolateMetric),
+// but the per-symbol *timeline* has no numeric interpolation, so it falls
+// back to showing the nearest anchor's pattern, illustratively.
 const VERIFIED_TIMELINES = {"A": {"30": ["UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "G", "G", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED"], "40": ["D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "G", "G", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED"], "50": ["D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "G", "G", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "U", "U", "U", "U"], "90": ["D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "G", "G", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U"]}, "B": {"30": ["UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "BLANKED", "G", "G", "G", "G", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D"], "40": ["D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "G", "G", "G", "G", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "INTERFERED", "U", "U", "U", "U", "U", "U", "U", "U", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D"], "50": ["D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "G", "G", "G", "G", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D"], "90": ["D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "G", "G", "G", "G", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "U", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "UNUSABLE", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D", "D"]}};
 
 
@@ -173,6 +166,36 @@ function clampElevation(deg) {
   return Math.min(ELEVATION_MAX, Math.max(ELEVATION_MIN, deg));
 }
 
+// Nearest of the four reference elevations to a given (possibly non-anchor)
+// elevation — used both to pick interpolation neighbors and, for the
+// timeline, to pick which anchor's pattern to show illustratively.
+function nearestAnchorElevation(elevationDeg) {
+  return ELEVATION_PRESETS.reduce((a, b) =>
+    Math.abs(b - elevationDeg) < Math.abs(a - elevationDeg) ? b : a);
+}
+
+// Linear interpolation of a single REFERENCE_TABLE metric ('blanked',
+// 'unusable', 'total', or 'interfered') between the two calibration
+// elevations bracketing elevationDeg — the same anchor-interpolation
+// approach timingAdvanceMs() uses for TA, applied here directly to the
+// workbook's own published counts instead of to an independent physical
+// model. EXACT at the four anchors (frac lands on 0 or 1); interpolation
+// (not extrapolation) everywhere in between.
+function interpolateMetric(frameId, elevationDeg, key) {
+  const e = clampElevation(elevationDeg);
+  const anchors = ELEVATION_PRESETS;
+  for (let i = 0; i < anchors.length - 1; i++) {
+    const a = anchors[i], b = anchors[i + 1];
+    if (e >= a && e <= b) {
+      const va = REFERENCE_TABLE[frameId][a][key];
+      const vb = REFERENCE_TABLE[frameId][b][key];
+      const frac = (e - a) / (b - a);
+      return va + frac * (vb - va);
+    }
+  }
+  return REFERENCE_TABLE[frameId][anchors[anchors.length - 1]][key];
+}
+
 /* ============================================================================
    SIMULATION ENGINE — calibrated to the workbook's own reference points
    ----------------------------------------------------------------------------
@@ -181,32 +204,34 @@ function clampElevation(deg) {
      Elevation angle
             -> Timing Advance  TA = timingAdvanceMs(elevation)   [calibrated,
                                      exact at 30°/40°/50°/90°, interpolated
-                                     between them]
-            -> symbol-grid shifts   shift1 = round(TA   * symbols/ms) mod P
-                                     shift2 = round(2*TA * symbols/ms) mod P
-            -> per-symbol classification  Blanked / Unusable / Interfered
-            -> aggregate percentages      Total DL Impact, etc.
+                                     between them, shown for context]
+            -> Impact metrics  interpolateMetric(frameId, elevation, key)
+                                     for each of blanked/unusable/total/
+                                     interfered, linearly interpolated
+                                     between the two bracketing anchors'
+                                     workbook counts
 
    AT the four calibration anchors (30°, 40°, 50°, 90°) this function returns
    the verified workbook values directly (VERIFIED_TIMELINES / REFERENCE_TABLE)
-   — guaranteeing an exact match, since (as demonstrated earlier) no single
-   continuous shift formula reproduces all four points simultaneously for
-   Blanked DL / Interfered UL. BETWEEN anchors, there is no workbook value to
-   match against, so the same shift-based formula (driven by the same
-   interpolated TA) is used to give smooth, monotonic, physically-motivated
-   behaviour across the full [30°,90°] range. The validation panel shows,
-   for any elevation, the nearest anchor and whether the model reproduces it.
+   — an exact match by construction. BETWEEN anchors, there is no workbook
+   value to match against (no continuous shift formula reproduces all four
+   points simultaneously — see REFERENCE_TABLE comment), so each metric is
+   linearly interpolated against its own two neighboring workbook values.
+   This guarantees continuity: the interpolated curve touches the exact
+   workbook value at every anchor with no discontinuity on either side.
+   The per-symbol timeline can't be numerically interpolated (its values are
+   categorical labels, not counts), so between anchors it shows the nearest
+   anchor's verified pattern, illustratively — see nearestAnchor below and
+   the badge in the UI.
 ============================================================================ */
 function simulateFrame(frameId, elevationDegRaw) {
   const { symbols: F, P } = buildFrame(frameId);
   const elevationDeg = clampElevation(elevationDegRaw);
   const isAnchor = TA_ANCHORS.some(a => a.elevation === elevationDeg);
+  const nearestAnchor = nearestAnchorElevation(elevationDeg);
 
-  // --- the live chain: elevation -> TA -> shift -----------------------------
   const taMs = timingAdvanceMs(elevationDeg);                 // calibrated, exact at anchors
   const slantRangeKm = impliedSlantRangeKm(taMs);              // derived, for display only
-  const shift1 = ((Math.round(taMs * SYMBOLS_PER_MS) % P) + P) % P;         // TA -> shift (Blanked)
-  const shift2 = ((Math.round(2 * taMs * SYMBOLS_PER_MS) % P) + P) % P;    // 2*TA -> shift (Unusable)
 
   const Dpos = [], Upos = [];
   for (let t = 0; t < P; t++) { if (F[t] === 'D') Dpos.push(t); if (F[t] === 'U') Upos.push(t); }
@@ -225,34 +250,21 @@ function simulateFrame(frameId, elevationDegRaw) {
     totalCount = ref.total; interferedCount = ref.interfered;
     timeline = VERIFIED_TIMELINES[frameId][elevationDeg].map((status, i) => ({ i, status }));
   } else {
-    // Between anchors: live symbol-shift model, driven by the same
-    // calibrated TA — smooth and monotonic, but (as documented above) not
-    // checked against any workbook value because the workbook doesn't
-    // define one at non-anchor elevations.
-    const blanked = new Set(), unusable = new Set();
-    for (const t of Dpos) if (F[(t + shift1) % P] === 'U') blanked.add(t);
-    for (const t of Dpos) if (F[(t + shift2) % P] === 'U') unusable.add(t);
-    const totalImpacted = new Set([...blanked, ...unusable]);
-    const interfered = new Set();
-    for (const u of Upos) if (F[((u - shift1) % P + P) % P] === 'D') interfered.add(u);
-
-    blankedCount = blanked.size * repeats;
-    unusableCount = unusable.size * repeats;
-    totalCount = totalImpacted.size * repeats;
-    interferedCount = interfered.size * repeats;
-    timeline = F.map((sym, i) => {
-      let status = sym;
-      if (sym === 'D' && blanked.has(i)) status = 'BLANKED';
-      else if (sym === 'D' && unusable.has(i)) status = 'UNUSABLE';
-      else if (sym === 'U' && interfered.has(i)) status = 'INTERFERED';
-      return { i, status };
-    });
+    // Between anchors: linear interpolation of each metric against the
+    // workbook's own bracketing values (see interpolateMetric above).
+    blankedCount = interpolateMetric(frameId, elevationDeg, 'blanked');
+    unusableCount = interpolateMetric(frameId, elevationDeg, 'unusable');
+    totalCount = interpolateMetric(frameId, elevationDeg, 'total');
+    interferedCount = interpolateMetric(frameId, elevationDeg, 'interfered');
+    // Timeline has no numeric interpolation: show the nearest anchor's
+    // verified pattern as an illustrative stand-in (see UI badge).
+    timeline = VERIFIED_TIMELINES[frameId][nearestAnchor].map((status, i) => ({ i, status }));
   }
 
   const pct = (n, d) => d === 0 ? 0 : n / d;
 
   return {
-    frameId, elevationDeg, isAnchor, taMs, slantRangeKm, shift1, shift2,
+    frameId, elevationDeg, isAnchor, nearestAnchor, taMs, slantRangeKm,
     P, DL, GAP, UL, DL_PERIOD, UL_PERIOD, GAP_PERIOD,
     blankedCount, unusableCount, totalCount, interferedCount,
     blankedPct: pct(blankedCount, DL), unusablePct: pct(unusableCount, DL),
@@ -378,7 +390,7 @@ function EarthOrbitViz({ elevationDeg, slantRangeKm }) {
 }
 
 function SymbolTimeline({ result }) {
-  const { timeline, P } = result;
+  const { timeline, P, isAnchor, nearestAnchor, elevationDeg } = result;
   const w = 100 / P;
   const colorFor = (status) => ({
     D: 'var(--dl)', U: 'var(--ul)', G: 'var(--gap)',
@@ -387,6 +399,12 @@ function SymbolTimeline({ result }) {
 
   return (
     <div>
+      {!isAnchor && (
+        <div className="mb-2 px-2.5 py-1.5 rounded-md text-11 font-mono" style={{background:'rgba(251,191,36,0.1)', border:'1px solid var(--border-soft)', color:'var(--amber)'}}>
+          Illustrative pattern — showing the nearest reference angle ({nearestAnchor}°), not {elevationDeg}° itself.
+          The percentages and counts above are the exact interpolated values for {elevationDeg}°.
+        </div>
+      )}
       <div className="w-full h-10 rounded-md overflow-hidden flex" style={{border:'1px solid var(--border)'}}>
         {timeline.map((s, i) => (
           <div key={i} title={`symbol ${i}: ${s.status}`}
@@ -461,8 +479,7 @@ function ResultsTable({ result }) {
 
 
 function ValidationPanel({ frameId, elevationDeg }) {
-  const mags = [30, 40, 50, 90];
-  const nearest = mags.reduce((a, b) => Math.abs(b - elevationDeg) < Math.abs(a - elevationDeg) ? b : a);
+  const nearest = nearestAnchorElevation(elevationDeg);
   const isExact = elevationDeg === nearest;
   const refResult = simulateFrame(frameId, nearest);
   const ref = REFERENCE_TABLE[frameId][nearest];
@@ -579,12 +596,6 @@ function App() {
             <div className="mt-3 pt-3 text-xs font-mono flex justify-between" style={{borderTop:'1px solid var(--border-soft)', color:'var(--text-dim)'}}>
               <span>Implied slant range (TA×c)</span><span style={{color:'var(--cyan)'}}>{result.slantRangeKm.toFixed(0)} km</span>
             </div>
-            <div className="mt-1 text-xs font-mono flex justify-between" style={{color:'var(--text-dim)'}}>
-              <span>Symbol shift (Blanked, TA)</span><span style={{color:'var(--cyan)'}}>{result.shift1} / {result.P}</span>
-            </div>
-            <div className="mt-1 text-xs font-mono flex justify-between" style={{color:'var(--text-dim)'}}>
-              <span>Symbol shift (Unusable, 2×TA)</span><span style={{color:'var(--cyan)'}}>{result.shift2} / {result.P}</span>
-            </div>
           </div>
 
           <div className="panel p-5">
@@ -662,17 +673,17 @@ function App() {
 
           <div className="panel p-5 text-xs leading-relaxed" style={{color:'var(--text-dimmer)'}}>
             <h3 className="font-display font-semibold text-sm mb-2" style={{color:'var(--text)'}}>How these numbers are produced</h3>
-            <p className="mb-2">Every number on this page is recomputed from a single live chain, driven by <b style={{color:'var(--cyan)'}}>Elevation Angle</b>:</p>
-            <p className="mb-1 font-mono" style={{color:'var(--text-dim)'}}>elevation → TA (calibrated) → symbol shift → Blanked / Unusable / Interfered → %</p>
-            <p className="mt-2 mb-2">Frame symbol sequence (D/GAP/UL) is generated programmatically from the ECC Rec.(20)03 slot pattern. <b style={{color:'var(--cyan)'}}>TA</b> is calibrated by piecewise-linear interpolation through the workbook's own four reference points (30°→3.5ms, 40°→3.0ms, 50°→2.5ms, 90°→2.0ms) — exact at those angles, not an independent geometric assumption.</p>
-            <p className="mb-2">At exactly 30°/40°/50°/90°, <b style={{color:'var(--dl)'}}>all four metrics reproduce the workbook exactly</b> (see validation panel). Between those angles, the same shift-based model (shift = TA mod period for Blanked/Interfered, shift = 2×TA mod period for Unusable) gives smooth, monotonic values — there's no workbook figure to match there, since the source only defines these four points.</p>
-            <p><b style={{color:'var(--unusable)'}}>Unusable DL</b> uses the round-trip figure (2×TA) because the ground terminal's own half-duplex Tx/Rx conflict is governed by its round-trip-compensated transmit timing. <b style={{color:'var(--blanked)'}}>Blanked DL</b> and <b style={{color:'var(--interfered)'}}>Interfered UL</b> use the one-way TA, since they describe the satellite's downlink arriving late at the terrestrial base station — a one-way effect.</p>
+            <p className="mb-2">Every impact number on this page is derived from the workbook's own four reference points, driven by <b style={{color:'var(--cyan)'}}>Elevation Angle</b>:</p>
+            <p className="mb-1 font-mono" style={{color:'var(--text-dim)'}}>elevation → nearest bracketing anchors (30/40/50/90°) → linear interpolation of each metric's workbook count → %</p>
+            <p className="mt-2 mb-2">Frame symbol sequence (D/GAP/UL) is generated programmatically from the ECC Rec.(20)03 slot pattern. <b style={{color:'var(--cyan)'}}>TA</b> is calibrated by piecewise-linear interpolation through the workbook's own four reference points (30°→3.5ms, 40°→3.0ms, 50°→2.5ms, 90°→2.0ms) and shown for context, but no longer drives the impact metrics directly — an exhaustive search found no continuous shift formula that reproduces the workbook's Blanked DL / Interfered UL at all four points simultaneously.</p>
+            <p className="mb-2">At exactly 30°/40°/50°/90°, <b style={{color:'var(--dl)'}}>all four metrics reproduce the workbook exactly</b> (see validation panel). Between those angles, each of Blanked DL / Unusable DL / Total DL Impact / Interfered UL is linearly interpolated against its own two neighboring workbook values — smooth and continuous by construction, but honestly an interpolation, not an independently verified figure, since the source workbook only defines these four points.</p>
+            <p>The <b>symbol timeline</b> below can't be interpolated the same way — its cells are categorical labels (D/U/G/Blanked/Unusable/Interfered), not numbers — so between anchors it displays the nearest reference angle's verified pattern as an illustrative stand-in, flagged with a badge; the percentages and counts shown alongside it remain the exact interpolated values for your selected angle.</p>
           </div>
         </div>
       </main>
 
       <footer className="max-w-1440 mx-auto px-6 pb-8 pt-2 text-11" style={{color:'var(--text-dimmer)'}}>
-        TA is calibrated to the workbook's own reference points and drives every metric on this page — exact at 30°/40°/50°/90°, interpolated in between.
+        Impact metrics are linearly interpolated between the workbook's own reference points — exact at 30°/40°/50°/90°, interpolated in between.
       </footer>
     </div>
   );
